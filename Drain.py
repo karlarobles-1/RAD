@@ -13,7 +13,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 # =========================================================================
-
+# Modified by Karla Robles
+# Adapted for integration with the RAD anomaly detection method
+# Original source: https://github.com/logpai/logparser
 
 import regex as re
 import os
@@ -50,6 +52,8 @@ class LogParser:
         maxChild=100,
         rex=[],
         keep_para=True,
+        enable_cluster_search=True, 
+        digest_size=8,
     ):
         """
         Attributes
@@ -72,6 +76,8 @@ class LogParser:
         self.log_format = log_format
         self.rex = rex
         self.keep_para = keep_para
+        self.enable_cluster_search = enable_cluster_search
+        self.digest_size = digest_size
 
     def hasNumbers(self, s):
         return any(char.isdigit() for char in s)
@@ -178,6 +184,9 @@ class LogParser:
         return retVal, numOfPar
 
     def fastMatch(self, logClustL, seq):
+        if not self.enable_cluster_search:
+            return None  
+
         retLogClust = None
 
         maxSim = -1
@@ -218,7 +227,7 @@ class LogParser:
         for logClust in logClustL:
             template_str = " ".join(logClust.logTemplate)
             occurrence = len(logClust.logIDL)
-            template_id = hashlib.md5(template_str.encode("utf-8")).hexdigest()[0:8]
+            template_id = hashlib.md5(template_str.encode("utf-8")).hexdigest()[0: self.digest_size]
             for logID in logClust.logIDL:
                 logID -= 1
                 log_templates[logID] = template_str
@@ -242,7 +251,7 @@ class LogParser:
         df_event = pd.DataFrame()
         df_event["EventTemplate"] = self.df_log["EventTemplate"].unique()
         df_event["EventId"] = df_event["EventTemplate"].map(
-            lambda x: hashlib.md5(x.encode("utf-8")).hexdigest()[0:8]
+            lambda x: hashlib.md5(x.encode("utf-8")).hexdigest()[0: self.digest_size]
         )
         df_event["Occurrences"] = df_event["EventTemplate"].map(occ_dict)
         df_event.to_csv(
@@ -282,7 +291,7 @@ class LogParser:
         count = 0
         for idx, line in self.df_log.iterrows():
             logID = line["LineId"]
-            logmessageL = self.preprocess(line["Content"]).strip().split()
+            logmessageL = self.preprocess(line['Content'],logID-1).strip().split()
             matchCluster = self.treeSearch(rootNode, logmessageL)
 
             # Match no existing log cluster
@@ -318,9 +327,14 @@ class LogParser:
         self.df_log = self.log_to_dataframe(
             os.path.join(self.path, self.logName), regex, headers, self.log_format
         )
+        for i in range(len(self.rex)):
+            self.df_log[f"regex_{i}"] = ""
 
-    def preprocess(self, line):
-        for currentRex in self.rex:
+    def preprocess(self, line, LineId):  
+        for currentRex in self.rex: 
+            regex =  re.search(currentRex, line)                     
+            if regex:                                                   
+                self.df_log.loc[LineId, f"regex_{self.rex.index(currentRex)}"] = regex.group()
             line = re.sub(currentRex, "<*>", line)
         return line
 
